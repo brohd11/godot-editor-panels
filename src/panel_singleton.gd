@@ -7,7 +7,7 @@ const PluginTabContainer = preload("res://addons/_lib/editor_panels/src/plugin_t
 
 const UObject = preload("uid://3ris0kamdyic") #! resolve UtilR.Objects.UObject
 
-# Use 'PE_STRIP_CAST_SCRIPT' to auto strip type casts with plugin exporter, if the class is not a global name
+#! gdp-strip-cast PE_STRIP_CAST_SCRIPT
 const PE_STRIP_CAST_SCRIPT = preload("res://addons/_lib/editor_panels/src/panel_singleton.gd")
 static func get_singleton_name() -> String:
 	return "EditorPanel"
