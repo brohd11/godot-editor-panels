@@ -7,7 +7,7 @@ const PluginTabContainer = preload("res://addons/_lib/editor_panels/src/plugin_t
 
 const UObject = preload("uid://3ris0kamdyic") #! resolve UtilR.Objects.UObject
 
-#! gdp-strip-cast PE_STRIP_CAST_SCRIPT
+#! gdp-strip-cast PE_STRIP_CAST_SCRIPT, PluginSplitPanel
 const PE_STRIP_CAST_SCRIPT = preload("res://addons/_lib/editor_panels/src/panel_singleton.gd")
 static func get_singleton_name() -> String:
 	return "EditorPanel"
@@ -175,7 +175,8 @@ func get_instanced_panels_and_tabs():
 		for panel:PluginSplitPanel.MoveablePanel in inst.get_panels():
 			var content = panel.get_control()
 			instances.append(UObject.get_object_file_path(content))
-			if content is PluginTabContainer:
+			# Duck-typed: content may come from another package's vendored PluginTabContainer.
+			if content.has_method("get_all_tab_controls"):
 				for tab in content.get_all_tab_controls():
 					instances.append(UObject.get_object_file_path(tab))
 	return instances
