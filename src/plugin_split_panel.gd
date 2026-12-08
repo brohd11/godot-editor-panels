@@ -134,6 +134,8 @@ func _ready():
 	EditorPanelSingleton.register_split_panel_instance(self)
 
 
+var _pending_layout:Dictionary = {} #^ layout waiting a frame for keys to register, saved as is meanwhile
+
 func get_dock_data():
 	return get_layout_data()
 
@@ -316,6 +318,8 @@ func _swap_panels(panel_a: Control, panel_b: Control):
 
 
 func get_layout_data():
+	if not _pending_layout.is_empty():
+		return _pending_layout
 	if main_container.get_child_count() == 0:
 		return {}
 	var root_node = main_container.get_child(0)
@@ -344,6 +348,9 @@ func _serialize_node(node: Control) -> Dictionary:
 				data[Keys.CONTENT_PATH] = path
 				var uid = UFile.path_to_uid(path)
 				data[Keys.CONTENT_UID] = uid
+			var key = EditorPanelSingleton.get_control_key(control, false)
+			if key != "":
+				data[Keys.CONTENT_KEY] = key
 			
 			if control.has_method(Keys.METHOD_GET_DOCK_DATA):
 				data[Keys.PANEL_DOCK_DATA] = control.call(Keys.METHOD_GET_DOCK_DATA)
@@ -357,11 +364,28 @@ func _serialize_node(node: Control) -> Dictionary:
 func _load_layout(data:Dictionary):
 	if data.is_empty():
 		return
+	if _layout_keys_pending(data):
+		# A panel's saved file is gone and its key isn't registered yet: give plugins a frame to register.
+		_pending_layout = data
+		await Engine.get_main_loop().process_frame
+		if _pending_layout != data:
+			return # a newer layout was loaded meanwhile
+		_pending_layout = {}
 	_clear_current_layout()
 	_deserialize_node(data, main_container)
 
+func _layout_keys_pending(data:Dictionary) -> bool:
+	if data.get(Keys.TYPE) == Keys.TYPE_SPLIT:
+		for child_data in data.get(Keys.CHILDREN, []):
+			if _layout_keys_pending(child_data):
+				return true
+		return false
+	return EditorPanelSingleton.saved_key_pending(data.get(Keys.CONTENT_UID, ""),
+		data.get(Keys.CONTENT_PATH, ""), data.get(Keys.CONTENT_KEY, ""), false)
+
 func _clear_current_layout():
 	for child in main_container.get_children():
+		main_container.remove_child(child) # detached now, so a save before the free sees the new layout
 		child.queue_free()
 
 func _deserialize_node(data: Dictionary, parent: Control):
@@ -378,13 +402,11 @@ func _deserialize_node(data: Dictionary, parent: Control):
 		var p = _new_movable_panel()
 		parent.add_child(p)
 		var panel_dock_data = data.get(Keys.PANEL_DOCK_DATA)
-		var path = data.get(Keys.CONTENT_UID, "")
-		if not FileAccess.file_exists(path):
-			path = data.get(Keys.CONTENT_PATH, "")
-		else:
-			path = UFile.uid_to_path(path)
+		var key = data.get(Keys.CONTENT_KEY, "")
+		var path = EditorPanelSingleton.resolve_saved_path(data.get(Keys.CONTENT_UID, ""),
+			data.get(Keys.CONTENT_PATH, ""), key, false)
 		if path != "":
-			var scene = UObject.instance_scene_or_script(path)
+			var scene = EditorPanelSingleton.instance_registered(path, key)
 			if scene:
 				p.add_control(scene)
 				if panel_dock_data and scene.has_method(Keys.METHOD_SET_DOCK_DATA):
@@ -454,7 +476,7 @@ func _on_picker_clicked(panel:MoveablePanel):
 		var icon = EditorInterface.get_base_control().get_theme_icon("GDScript", "EditorIcons")
 		if path.ends_with(".tscn"):
 			icon = EditorInterface.get_base_control().get_theme_icon("PackedScene", "EditorIcons")
-		options.add_option(_name, _on_picker_option_picked.bind(panel, path), [icon])
+		options.add_option(_name, _on_picker_option_picked.bind(panel, path, _name), [icon])
 	
 	options.add_option("Open...", _on_picker_open_picked.bind(panel), ["Load"])
 	
@@ -462,8 +484,8 @@ func _on_picker_clicked(panel:MoveablePanel):
 	right_click_handler.display_popup(options, true, new_pos)
 
 
-func _on_picker_option_picked(panel:MoveablePanel, path:String):
-	var control = UObject.instance_scene_or_script(path)
+func _on_picker_option_picked(panel:MoveablePanel, path:String, key:String=""):
+	var control = EditorPanelSingleton.instance_registered(path, key)
 	if control == null:
 		return
 	panel.add_control(control)
@@ -744,12 +766,16 @@ class Layout:
 		_panel_refs.append(new_panel_node) # add the new panel to list of references
 	
 	func _create_panel_dict(path: String, dock_data: Dictionary) -> Dictionary:
-		return {
+		var dict = {
 			Keys.TYPE: Keys.TYPE_PANEL,
 			Keys.CONTENT_PATH: path,
 			Keys.CONTENT_UID: UFile.path_to_uid(path),
 			Keys.DOCK_DATA: dock_data
 		}
+		var key = EditorPanelSingleton.find_panel_key(path)
+		if key != "":
+			dict[Keys.CONTENT_KEY] = key
+		return dict
 
 
 class Keys:
@@ -768,6 +794,7 @@ class Keys:
 	const OFFSET = "offset"
 	const CONTENT_PATH = "content_path"
 	const CONTENT_UID = "content_uid"
+	const CONTENT_KEY = "content_key"
 	const DOCK_DATA = "panel_dock_data"
 
 	const TYPE_SPLIT = "split"

@@ -27,6 +27,7 @@ var load_default:= true
 var _default_tabs:Array = []
 
 var _standalone_panel:=true
+var _pending_data:Dictionary = {} #^ dock data waiting a frame for tab keys to register, saved as is meanwhile
 
 ## Use this to create an instance with a default path set.
 static func get_instance(default_paths:Array):
@@ -104,7 +105,7 @@ func _ready() -> void:
 	dock_button.theme_type_variation = &"MainScreenButton"
 	
 	await get_tree().process_frame
-	if load_default and tab_bar.tab_count == 0:
+	if load_default and tab_bar.tab_count == 0 and _pending_data.is_empty():
 		_load_default()
 
 func set_standalone_panel(toggled:bool):
@@ -141,16 +142,24 @@ func set_dock_data(data:Dictionary):
 		_load_default()
 		return
 	
+	if _tab_keys_pending(tabs_data):
+		# A tab's saved file is gone and its key isn't registered yet: give plugins a frame to register.
+		_pending_data = data
+		await Engine.get_main_loop().process_frame
+		if _pending_data != data:
+			return # newer dock data was set meanwhile
+		_pending_data = {}
+	
 	for idx:String in tabs_data.keys():
 		var tab_data = tabs_data.get(idx)
 		
-		var file_path = tab_data.get(Keys.DATA_TAB_UID, "")
-		if not FileAccess.file_exists(file_path):
-			file_path = tab_data.get(Keys.DATA_TAB_FILE_PATH, "")
-			if not FileAccess.file_exists(file_path):
-				print("Could not load dock, no file path.")
-				continue
-		var plugin_control = load_plugin_control(file_path)
+		var key = tab_data.get(Keys.DATA_TAB_KEY, "")
+		var file_path = EditorPanelSingleton.resolve_saved_path(tab_data.get(Keys.DATA_TAB_UID, ""),
+			tab_data.get(Keys.DATA_TAB_FILE_PATH, ""), key, true)
+		if file_path == "":
+			print("Could not load tab, no file path or registered key: %s" % tab_data.get(Keys.DATA_TAB_TITLE, idx))
+			continue
+		var plugin_control = EditorPanelSingleton.instance_registered(file_path, key)
 		if not is_instance_valid(plugin_control):
 			continue
 		
@@ -164,14 +173,24 @@ func set_dock_data(data:Dictionary):
 			tab_bar.set_tab_title(tab_bar.tab_count - 1, title)
 		
 	
-	var current_tab = data.get(Keys.DATA_CURRENT_TAB, 0)
-	tab_bar.current_tab = current_tab
-	get_tab_control(current_tab).show()
+	if tab_bar.tab_count > 0:
+		var current_tab = clampi(int(data.get(Keys.DATA_CURRENT_TAB, 0)), 0, tab_bar.tab_count - 1)
+		tab_bar.current_tab = current_tab
+		get_tab_control(current_tab).show()
 	
 	_panel_checks()
 
+func _tab_keys_pending(tabs_data:Dictionary) -> bool:
+	for tab_data in tabs_data.values():
+		if EditorPanelSingleton.saved_key_pending(tab_data.get(Keys.DATA_TAB_UID, ""),
+				tab_data.get(Keys.DATA_TAB_FILE_PATH, ""), tab_data.get(Keys.DATA_TAB_KEY, ""), true):
+			return true
+	return false
+
 
 func get_dock_data():
+	if not _pending_data.is_empty():
+		return _pending_data
 	var data = {}
 	
 	#data[Keys.DATA_DEFAULT_TABS] = _default_paths
@@ -191,6 +210,9 @@ func get_dock_data():
 		var path = UObject.get_object_file_path(tab_control)
 		tab_data[Keys.DATA_TAB_FILE_PATH] = path
 		tab_data[Keys.DATA_TAB_UID] = UFile.path_to_uid(path)
+		var key = EditorPanelSingleton.get_control_key(tab_control, true)
+		if key != "":
+			tab_data[Keys.DATA_TAB_KEY] = key
 		
 		tabs_data[i] = tab_data
 	
@@ -347,7 +369,7 @@ func _on_new_tab_pressed():
 		var icon = EditorInterface.get_base_control().get_theme_icon("GDScript", "EditorIcons")
 		if path.ends_with(".tscn"):
 			icon = EditorInterface.get_base_control().get_theme_icon("PackedScene", "EditorIcons")
-		options.add_option(_name, _new_tab_button_path_chosen.bind(path), [icon])
+		options.add_option(_name, _new_tab_button_path_chosen.bind(path, _name), [icon])
 	
 	options.add_option("Open...", _open_choose_scene_dialog, ["Load"])
 	#options.add_option("Save", _on_save_pressed, ["Save"])
@@ -355,8 +377,10 @@ func _on_new_tab_pressed():
 	var win_pos = right_click_handler.get_centered_control_position(new_tab_button)
 	right_click_handler.display_popup(options, true, win_pos)
 
-func _new_tab_button_path_chosen(scene_path:String):
-	var control = load_plugin_control(scene_path)
+func _new_tab_button_path_chosen(scene_path:String, key:String=""):
+	var control = EditorPanelSingleton.instance_registered(scene_path, key)
+	if control == null:
+		return
 	_on_new_plugin_tab(control)
 	if tab_bar.tab_count == 1:
 		_show_tab(0)
@@ -439,6 +463,7 @@ class Keys:
 	const DATA_TAB_TITLE = "tab_title"
 	const DATA_TAB_FILE_PATH = "tab_file_path"
 	const DATA_TAB_UID = "tab_uid"
+	const DATA_TAB_KEY = "tab_key"
 	const DATA_TAB_BAR_VIS = &"DATA_TAB_BAR_VIS"
 
 class Tabs:
@@ -461,11 +486,15 @@ class Tabs:
 	func add_tab(title:String, tab_path:String, data:Dictionary={}) -> void:
 		var tabs_data = _data.get_or_add(Keys.DATA_ALL_TABS_DATA, {})
 		var next_idx = tabs_data.size()
-		tabs_data[var_to_str(next_idx)] = {
+		var tab_data = {
 			Keys.DATA_TAB_FILE_PATH:tab_path,
 			Keys.DATA_TAB_UID: UFile.path_to_uid(tab_path),
 			Keys.DATA_TAB_DATA : data
 		}
+		var key = EditorPanelSingleton.find_tab_key(tab_path)
+		if key != "":
+			tab_data[Keys.DATA_TAB_KEY] = key
+		tabs_data[var_to_str(next_idx)] = tab_data
 		if not _data.has(Keys.DATA_CURRENT_TAB):
 			_data[Keys.DATA_CURRENT_TAB] = 0
 		
