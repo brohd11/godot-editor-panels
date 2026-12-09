@@ -4,6 +4,7 @@ extends "res://addons/_lib/singleton/src/singleton_base.gd" #! ext Singletons.Ba
 
 const PluginSplitPanel = preload("res://addons/_lib/editor_panels/src/plugin_split_panel.gd")
 const PluginTabContainer = preload("res://addons/_lib/editor_panels/src/plugin_tab_container.gd")
+const EditorPanelsPlugin = preload("res://addons/_lib/editor_panels/plugin.gd")
 
 const UObject = preload("uid://3ris0kamdyic") #! resolve UtilR.Objects.UObject
 const UFile = preload("uid://bqfy5cvhth0m1") #! resolve UtilR.Files.UFile
@@ -264,10 +265,19 @@ var _panel_data:= {}
 var _tab_data:= {}
 @warning_ignore_restore("unused_private_class_variable")
 var _split_panel_instances:= []
+var _panels_plugin:EditorPlugin
 
 
 func _ready() -> void:
 	_register_panels.call_deferred()
+	_setup_plugin.call_deferred()
+
+## The Tool menu and the panel docks belong to this copy's plugin, living as long as the singleton.
+func _setup_plugin():
+	if is_instance_valid(_panels_plugin) or not Engine.is_editor_hint():
+		return
+	_panels_plugin = EditorPanelsPlugin.new()
+	add_child(_panels_plugin)
 
 func _register_panels():
 	register_panel("Plugin Tabs", PluginTabContainer.get_scene_path())
