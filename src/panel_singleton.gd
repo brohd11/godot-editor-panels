@@ -9,7 +9,7 @@ const EditorPanelsPlugin = preload("res://addons/_lib/editor_panels/plugin.gd")
 const UObject = preload("uid://3ris0kamdyic") #! resolve UtilR.Objects.UObject
 const UFile = preload("uid://bqfy5cvhth0m1") #! resolve UtilR.Files.UFile
 
-#! gdp-strip-cast PE_STRIP_CAST_SCRIPT, PluginSplitPanel
+#! gdp-strip-cast PE_STRIP_CAST_SCRIPT, PluginSplitPanel, EditorPanelSingleton
 const PE_STRIP_CAST_SCRIPT = preload("res://addons/_lib/editor_panels/src/panel_singleton.gd")
 static func get_singleton_name() -> String:
 	return "EditorPanel"
